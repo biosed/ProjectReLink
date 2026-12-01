@@ -6407,6 +6407,10 @@ bool mesh_indirect_convert(VkCommandBuffer cmd, const DrawArgs& d) {
     uint64_t off;
     if (!mesh_ring_take(n, off)) return false;
     end_pass(cmd);
+    // (ReLink-R 0.0.12, from HeyListen's vk_draw.cpp: RX_VK_PASS_TIMING times the conversion with its barriers, as one span; off by default)
+    GprofSpan gp(cmd, "meshconv (an indirect mesh draw's arguments -> {count, 1, 1}, with its barriers)");
+    gp.items = (int)n;
+    gp.bytes = (uint64_t)n * 4;
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = 1, di.pMemoryBarriers = &mb;
@@ -6453,6 +6457,9 @@ void mesh_convert_ahead(VkCommandBuffer cmd, const MeshDraw* draws, size_t count
         jobs.push_back({d.op, args, n, stride, off});
     }
     if (jobs.empty()) return;
+    // (ReLink-R 0.0.12, from HeyListen's vk_draw.cpp: RX_VK_PASS_TIMING times the batch with its barriers, as one span; off by default)
+    GprofSpan gp(cmd, "meshconv batch (the indirect mesh draws' arguments after a barrier of the game's, with its barriers)");
+    gp.items = (int)jobs.size();
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = 1, di.pMemoryBarriers = &mb;
