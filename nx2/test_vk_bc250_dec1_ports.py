@@ -261,6 +261,13 @@ def main() -> None:
     assert "else if (nice != t->nice)" in stp_fn
     test_linux_set_thread_priority(win32_posix)
 
+    # 6. HeyListen 9156fa10 opt-in HOS_GUEST_HUGE=1 on memfd guest window
+    hos_main = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
+    rg_fn = function(hos_main, "static int reserve_guest(void) {")
+    assert 'getenv("HOS_GUEST_HUGE") && atoi(getenv("HOS_GUEST_HUGE")) != 0' in rg_fn
+    assert "MADV_HUGEPAGE" in rg_fn
+    assert "madvise(p, GUEST_SPACE, huge_adv)" in rg_fn
+
     print("vk_bc250_dec1_ports: ok")
 
 

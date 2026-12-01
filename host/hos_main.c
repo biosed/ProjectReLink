@@ -240,6 +240,19 @@ static int reserve_guest(void) {
                 if (p == (void *)A64_HOST_BASE) {
                     hos_guest_memfd = fd;
                     hos_log("mem: the guest window is a memfd's (%d), shared with the GPU as dma-bufs", fd);
+                    /* (HeyListen 9156fa10, issue 136) HOS_GUEST_HUGE=1 (Linux, off by default): ask for huge pages on
+                       the memfd guest window (MADV_HUGEPAGE) so shmem_enabled=advise/inherit can back it with 64 KB or
+                       2 MB folios instead of 4 KB pages. */
+                    if (getenv("HOS_GUEST_HUGE") && atoi(getenv("HOS_GUEST_HUGE")) != 0) {
+#ifdef MADV_HUGEPAGE
+                        const int huge_adv = MADV_HUGEPAGE;
+#else
+                        const int huge_adv = 14;
+#endif
+                        const int r = madvise(p, GUEST_SPACE, huge_adv);
+                        hos_log("mem: HOS_GUEST_HUGE: MADV_HUGEPAGE on the guest window: %s (errno %d)",
+                                r == 0 ? "ok" : "refused", r == 0 ? 0 : errno);
+                    }
                     return 1;
                 }
                 if (p != MAP_FAILED) munmap(p, GUEST_SPACE);
