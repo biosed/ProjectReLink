@@ -186,7 +186,7 @@ typedef struct {
     volatile pid_t tid;
     pthread_mutex_t mu;
     pthread_cond_t cv;
-    int done, priority;
+    int done, priority, nice;
     DWORD code;
     volatile int refs;
     LPTHREAD_START_ROUTINE fn;
@@ -284,13 +284,28 @@ BOOL DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, HANDLE *out, DWORD access
     *out = t;
     return TRUE;
 }
-/* (thread priorities: only lowered, with nice values: an unprivileged process cannot raise them, nor take back a lowering) */
+/* (thread priorities: lowered with positive nice values; raising above 0 is attempted via negative nice and fails softly if unprivileged) */
 BOOL SetThreadPriority(HANDLE h, int p) {
     HThread *t = thread_of(h);
     if (!t) { last_error = ERROR_INVALID_HANDLE; return FALSE; }
     t->priority = p;
-    const int nice = p <= THREAD_PRIORITY_IDLE ? 19 : p <= THREAD_PRIORITY_LOWEST ? 10 : p == THREAD_PRIORITY_BELOW_NORMAL ? 5 : 0;
-    if (nice && t->tid) setpriority(PRIO_PROCESS, (id_t)t->tid, nice);
+    const int nice = p <= THREAD_PRIORITY_IDLE ? 19
+                   : p <= THREAD_PRIORITY_LOWEST ? 10
+                   : p == THREAD_PRIORITY_BELOW_NORMAL ? 5
+                   : p >= THREAD_PRIORITY_HIGHEST ? -10
+                   : p >= THREAD_PRIORITY_ABOVE_NORMAL ? -5
+                   : 0;
+    if (t->tid) {
+        static int raise_blocked = 0;
+        if (nice < 0) {
+            if (!__atomic_load_n(&raise_blocked, __ATOMIC_RELAXED)) {
+                if (setpriority(PRIO_PROCESS, (id_t)t->tid, nice) == 0) t->nice = nice;
+                else if (errno == EPERM || errno == EACCES) __atomic_store_n(&raise_blocked, 1, __ATOMIC_RELAXED);
+            }
+        } else if (nice != t->nice) {
+            if (setpriority(PRIO_PROCESS, (id_t)t->tid, nice) == 0) t->nice = nice;
+        }
+    }
     return TRUE;
 }
 int GetThreadPriority(HANDLE h) {

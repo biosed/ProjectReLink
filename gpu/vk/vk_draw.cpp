@@ -2490,8 +2490,18 @@ VkSampler sampler_make(int id, bool compare) {
     // render targets the passes read, the HUD's flat textures): the bias changes nothing there but the key
     const bool mipmapped = p.minf == NVN_MIN_FILTER_NEAREST_MIPMAP_NEAREST || p.minf == NVN_MIN_FILTER_NEAREST_MIPMAP_LINEAR ||
                            p.minf == NVN_MIN_FILTER_LINEAR_MIPMAP_NEAREST || p.minf == NVN_MIN_FILTER_LINEAR_MIPMAP_LINEAR;
+    const bool rep_s = p.ws == NVN_WRAP_MODE_REPEAT || p.ws == NVN_WRAP_MODE_MIRRORED_REPEAT;
+    const bool rep_t = p.wt == NVN_WRAP_MODE_REPEAT || p.wt == NVN_WRAP_MODE_MIRRORED_REPEAT;
+    // (Rekarina 559b8067) Clamped samplers (DOF blur pyramid, bloom, LUTs, UI) keep the game's LOD level unless RX_VK_DLSS_BIAS_ALL=1
+    static const bool bias_all = [] {
+        const char* e = getenv("RX_VK_DLSS_BIAS_ALL");
+        const bool v = e && atoi(e) > 0;
+        if (v) logf("vk: the upscaler's texture bias also takes the clamped samplers (RX_VK_DLSS_BIAS_ALL=1)");
+        return v;
+    }();
     static const bool scene_only = getenv("RX_VK_UPSCALE_LOD_SCOPE") && !strcmp(getenv("RX_VK_UPSCALE_LOD_SCOPE"), "scene");
-    if (!compare && mipmapped && (!scene_only || lod_scene_draw)) p.lod_bias += upscaler_lod_bias();
+    if (!compare && mipmapped && (rep_s || rep_t || bias_all) && (!scene_only || lod_scene_draw))
+        p.lod_bias += upscaler_lod_bias();
     uint64_t key = mix(compare ? 0xC0 : 0xAB, aniso_override());
     const uint8_t* b = reinterpret_cast<const uint8_t*>(&p);
     for (size_t i = 0; i < sizeof p; i += 8) {

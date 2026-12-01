@@ -2045,12 +2045,25 @@ struct ParPool {
 ParPool par_pool;
 void par_worker_main() {
     SetThreadDescription(GetCurrentThread(), L"mkw_vk replay worker");
-    // (relink, experiments) RX_VK_PARALLEL_PRIO=<-1 below normal, 0 normal, 1 above normal (default)>: these threads run
-    // in bursts beside the game's own frame threads, which are at normal priority; RX_VK_PARALLEL_CPUS=<hex mask>: the
-    // logical processors they may use
-    static const int prio = getenv("RX_VK_PARALLEL_PRIO") ? atoi(getenv("RX_VK_PARALLEL_PRIO")) : 1;
-    SetThreadPriority(GetCurrentThread(), prio > 0 ? THREAD_PRIORITY_ABOVE_NORMAL : prio < 0 ? THREAD_PRIORITY_BELOW_NORMAL
-                                                                                           : THREAD_PRIORITY_NORMAL);
+    // (Rekarina PR #3) RX_VK_PAR_PRIO=0 (default, off): keep startup RX_VK_PARALLEL_PRIO behavior;
+    // 1 (above normal) or 2 (highest): raise this chunk worker only while it records a chunk, then restore to normal so
+    // spinning/sleeping workers do not take cores from the game's own threads in between.
+    static const int par_prio = [] {
+        const char* e = getenv("RX_VK_PAR_PRIO");
+        const int v = (e && *e) ? std::clamp(atoi(e), 0, 2) : 0;
+        if (v > 0)
+            logf("vk: parallel replay chunk threads raised to %s while recording (RX_VK_PAR_PRIO=%d)",
+                 v > 1 ? "highest" : "above normal", v);
+        return v;
+    }();
+    if (par_prio == 0) {
+        // (relink, experiments) RX_VK_PARALLEL_PRIO=<-1 below normal, 0 normal, 1 above normal (default)>: these threads run
+        // in bursts beside the game's own frame threads, which are at normal priority; RX_VK_PARALLEL_CPUS=<hex mask>: the
+        // logical processors they may use
+        static const int prio = getenv("RX_VK_PARALLEL_PRIO") ? atoi(getenv("RX_VK_PARALLEL_PRIO")) : 1;
+        SetThreadPriority(GetCurrentThread(), prio > 0 ? THREAD_PRIORITY_ABOVE_NORMAL : prio < 0 ? THREAD_PRIORITY_BELOW_NORMAL
+                                                                                               : THREAD_PRIORITY_NORMAL);
+    }
     static const uint64_t cpus = getenv("RX_VK_PARALLEL_CPUS") ? strtoull(getenv("RX_VK_PARALLEL_CPUS"), nullptr, 16) : 0;
     if (cpus) SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)cpus);
     for (;;) {
@@ -2061,7 +2074,9 @@ void par_worker_main() {
             fn = std::move(par_pool.jobs.front());
             par_pool.jobs.pop_front();
         }
+        if (par_prio > 0) SetThreadPriority(GetCurrentThread(), par_prio > 1 ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_ABOVE_NORMAL);
         fn();
+        if (par_prio > 0) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
         std::lock_guard lk(par_pool.mu);
         if (--par_pool.pending == 0) par_pool.done.notify_all();
     }
